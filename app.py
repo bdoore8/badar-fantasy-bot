@@ -9,6 +9,10 @@ fpl.TOKEN = TOKEN
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith("/check"):
+            try: msg = fpl.check_deadline_alerts()
+            except Exception as e: msg = f"error: {e}"
+            self.send_response(200); self.end_headers(); self.wfile.write(msg.encode()); return
         self.send_response(200); self.end_headers(); self.wfile.write(b"Badar Fantasy Bot is running")
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -17,6 +21,9 @@ class Handler(BaseHTTPRequestHandler):
             msg = update.get("message") or {}
             if msg.get("text"):
                 fpl.handle(msg["chat"]["id"], msg["text"])
+            cb = update.get("callback_query") or {}
+            if cb.get("data"):
+                fpl.handle(cb["message"]["chat"]["id"], cb["data"])
         except Exception as e:
             print("error:", e)
         self.send_response(200); self.end_headers(); self.wfile.write(b"ok")

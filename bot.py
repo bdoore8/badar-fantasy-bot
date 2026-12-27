@@ -31,9 +31,47 @@ def bootstrap():
         _cache["t"] = time.time()
     return _cache["data"]
 
-def send(chat_id, text):
-    data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
+KEYBOARD = {"inline_keyboard": [
+    [{"text": "⏰ الديدلاين", "callback_data": "/deadline"}, {"text": "👑 الكابتن", "callback_data": "/captain"}],
+    [{"text": "⚽ تشكيلة مقترحة", "callback_data": "/xi"}, {"text": "📅 المباريات", "callback_data": "/fixtures"}],
+    [{"text": "📈 الأسعار", "callback_data": "/prices"}, {"text": "🏆 الأعلى نقاطاً", "callback_data": "/top"}],
+    [{"text": "🔔 تنبيه الديدلاين", "callback_data": "/subscribe"}],
+]}
+SUBS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "subscribers.json")
+_alerted = set()
+
+def send(chat_id, text, keyboard=False):
+    payload = {"chat_id": chat_id, "text": text}
+    if keyboard: payload["reply_markup"] = json.dumps(KEYBOARD)
+    data = urllib.parse.urlencode(payload).encode()
     urllib.request.urlopen(urllib.request.Request(tg_url("sendMessage"), data=data), timeout=30)
+
+def subscribers():
+    try: return set(json.load(open(SUBS_FILE)))
+    except Exception: return set()
+
+def set_subscriber(chat_id, on=True):
+    subs = subscribers()
+    subs.add(chat_id) if on else subs.discard(chat_id)
+    json.dump(sorted(subs), open(SUBS_FILE, "w"))
+
+def check_deadline_alerts():
+    d = bootstrap()
+    nxt = next((e for e in d["events"] if e["is_next"]), None)
+    if not nxt: return "no next event"
+    dt = datetime.fromisoformat(nxt["deadline_time"].replace("Z", "+00:00"))
+    hours = (dt - datetime.now(timezone.utc)).total_seconds() / 3600
+    sent = 0
+    for window in (24, 3):
+        key = (nxt["id"], window)
+        if 0 < hours <= window and key not in _alerted:
+            _alerted.add(key)
+            for chat_id in subscribers():
+                try:
+                    send(chat_id, f"🔔 تنبيه: ديدلاين الجولة {nxt['id']} بعد {hours:.1f} ساعة تقريباً.\n" + cmd_deadline(d))
+                    sent += 1
+                except Exception: pass
+    return f"hours={hours:.1f} sent={sent} subs={len(subscribers())}"
 
 def teams_map(d): return {t["id"]: t["short_name"] for t in d["teams"]}
 def price(p): return p["now_cost"] / 10
@@ -121,20 +159,28 @@ HELP = """🤖 بوت فانتازي الدوري الإنجليزي
 /xi — تشكيلة مقترحة
 /prices — الأكثر شراءً وبيعاً
 /top — أعلى اللاعبين نقاطاً
-/player Haaland — بحث عن لاعب"""
+/player Haaland — بحث عن لاعب
+/subscribe — تنبيه قبل الديدلاين
+/unsubscribe — إيقاف التنبيه"""
 
 def handle(chat_id, text):
     cmd, _, arg = text.strip().partition(" ")
     cmd = cmd.split("@")[0].lower()
     try:
         d = bootstrap()
+        if cmd == "/subscribe":
+            set_subscriber(chat_id, True)
+            send(chat_id, "🔔 تم تفعيل تنبيه الديدلاين. بيوصلك تنبيه قبل الديدلاين بـ24 ساعة وقبل 3 ساعات.", keyboard=True); return
+        if cmd == "/unsubscribe":
+            set_subscriber(chat_id, False)
+            send(chat_id, "تم إيقاف تنبيهات الديدلاين.", keyboard=True); return
         reply = {"/start": HELP, "/help": HELP, "/deadline": cmd_deadline(d),
                  "/fixtures": cmd_fixtures(d), "/captain": cmd_captain(d),
                  "/prices": cmd_prices(d), "/top": cmd_top(d), "/xi": cmd_xi(d),
                  "/player": cmd_player(d, arg.strip())}.get(cmd, HELP)
     except Exception as e:
         reply = f"صار خطأ مؤقت، جرّب بعد شوي. ({e})"
-    send(chat_id, reply)
+    send(chat_id, reply, keyboard=True)
 
 def main():
     # token comes from env or the Secure Vault surrogate
