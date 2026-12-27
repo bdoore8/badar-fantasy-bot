@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: badar-fantasy-bot
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: python3 app.py
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
